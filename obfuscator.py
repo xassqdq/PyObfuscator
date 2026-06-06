@@ -3,8 +3,8 @@
 Python 代码混淆器（优化版）
 支持多种高级混淆技术，增强抗反编译能力。
 """
-
 import ast
+import os
 import base64
 import random
 import string
@@ -239,43 +239,184 @@ class Obfuscator(ast.NodeTransformer):
         # 数字编码
         if self.encode_numbers and isinstance(node.value, (int, float)):
             val = node.value
-            if isinstance(val, int) and abs(val) < 10000:
-                a = random.randint(1, val - 1) if val > 0 else random.randint(val, -1)
-                b = val - a
-                new_node = ast.BinOp(
-                    left=ast.Constant(value=a), op=ast.Add(), right=ast.Constant(value=b)
-                )
+            if isinstance(val, int):
+                if val == 0:
+                    return node
+                if abs(val) < 10000:
+                 low = -abs(val) if val < 0 else 1
+                 high = abs(val) if val > 0 else -1
+                 a = random.randint(low, high)
+                 b = val - a
+                 new_node = ast.BinOp(
+                     left=ast.Constant(value=a),
+                     op=ast.Add(),
+                     right=ast.Constant(value=b))
                 ast.fix_missing_locations(new_node)
                 return new_node
-        return node
 
-    # ---------- 垃圾代码生成 ----------
-    def _generate_junk_code(self) -> List[ast.stmt]:
-        junk_var = f"_junk_{random.randint(1000, 9999)}"
-        return [
-            ast.Assign(
-                targets=[ast.Name(id=junk_var, ctx=ast.Store())],
-                value=ast.Constant(value=random.randint(0, 100)),
-            ),
+
+    # ---------- 垃圾代码生成 ----------    def _generate_junk_code(self) -> List[ast.stmt]:
+        
+
+        rng = random.Random()
+        if hasattr(self, "seed") and self.seed is not None:
+            rng.seed(self.seed)
+        
+        _PASS = ast.Pass()
+        _DEVNULL = ast.Constant(value=os.devnull)
+
+        def _rand_var() -> str:
+            return "_" + "".join(rng.choice(string.ascii_lowercase) for _ in range(8))
+
+        def _rand_const() -> ast.Constant:
+            return ast.Constant(value=rng.randint(1000, 9999))
+
+        junk: List[ast.stmt] = []
+
+        # 永远不可达的死代码
+        v1 = _rand_var()
+        junk.append(
             ast.If(
                 test=ast.Compare(
-                    left=ast.Constant(value=1), ops=[ast.Gt()], comparators=[ast.Constant(value=2)]
+                    left=ast.Constant(value=1),
+                    ops=[ast.Gt()],
+                    comparators=[ast.Constant(value=2)],
                 ),
-                body=[ast.Pass()],
+                body=[
+                    ast.Assign(
+                        targets=[ast.Name(v1, ctx=ast.Store())],
+                        value=_rand_const(),
+                    )
+                ],
                 orelse=[],
-            ),
+            )
+        )
+
+        # 无意义数学运算
+        v2 = _rand_var()
+        junk.append(
+            ast.Assign(
+                targets=[ast.Name(v2, ctx=ast.Store())],
+                value=ast.BinOp(
+                    left=_rand_const(),
+                    op=ast.Add(),
+                    right=_rand_const(),
+                ),
+            )
+        )
+
+        # 空循环
+        v3 = _rand_var()
+        junk.append(
             ast.For(
-                target=ast.Name(id="_", ctx=ast.Store()),
+                target=ast.Name(v3, ctx=ast.Store()),
                 iter=ast.Call(
-                    func=ast.Name(id="range", ctx=ast.Load()),
-                    args=[ast.Constant(value=0)],
+                    func=ast.Name("range", ctx=ast.Load()),
+                    args=[_rand_const()],
                     keywords=[],
                 ),
-                body=[ast.Pass()],
+                body=[_PASS],
                 orelse=[],
-                type_comment=None,
-            ),
-        ]
+            )
+        )
+
+        # 未使用的函数
+        junk.append(
+            ast.FunctionDef(
+                name=_rand_var(),
+                args=ast.arguments(
+                    posonlyargs=[],
+                    args=[],
+                    kwonlyargs=[],
+                    kw_defaults=[],
+                    defaults=[],
+                ),
+                body=[_PASS],
+                decorator_list=[],
+            )
+        )
+
+        # 假异常处理
+        junk.append(
+            ast.Try(
+                body=[_PASS],
+                handlers=[
+                    ast.ExceptHandler(
+                        type=ast.Name("Exception", ctx=ast.Load()),
+                        name=None,
+                        body=[_PASS],
+                    )
+                ],
+                orelse=[],
+                finalbody=[],
+            )
+        )
+
+        # 空类
+        junk.append(
+            ast.ClassDef(
+                name=_rand_var().title(),
+                bases=[],
+                keywords=[],
+                body=[_PASS],
+                decorator_list=[],
+            )
+        )
+
+        # 无意义推导式
+        v4 = _rand_var()
+        junk.append(
+            ast.Assign(
+                targets=[ast.Name(v4, ctx=ast.Store())],
+                value=ast.ListComp(
+                    elt=ast.BinOp(
+                        left=ast.Name("x", ctx=ast.Load()),
+                        op=ast.Mult(),
+                        right=_rand_const(),
+                    ),
+                    generators=[
+                        ast.comprehension(
+                            target=ast.Name("x", ctx=ast.Store()),
+                            iter=ast.Call(
+                                func=ast.Name("range", ctx=ast.Load()),
+                                args=[_rand_const()],
+                                keywords=[],
+                            ),
+                            ifs=[],
+                            is_async=0,
+                        )
+                    ],
+                ),
+            )
+        )
+
+        # 跨平台 dummy IO
+        v5 = _rand_var()
+        junk.append(
+            ast.With(
+                items=[
+                    ast.withitem(
+                        context_expr=ast.Call(
+                            func=ast.Name("open", ctx=ast.Load()),
+                            args=[_DEVNULL, ast.Constant(value="r")],
+                            keywords=[],
+                        )
+                    )
+                ],
+                body=[
+                    ast.Assign(
+                        targets=[ast.Name(v5, ctx=ast.Store())],
+                        value=_rand_const(),
+                    )
+                ],
+            )
+        )
+
+        rng.shuffle(junk)
+        return junk
+
+
+
 
 
 class DocstringRemover(ast.NodeTransformer):
@@ -359,7 +500,7 @@ def main() -> int:
         print(f"✗ 无法写入输出文件: {e}", file=sys.stderr)
         return 1
 
-    print(f"✓ 混淆完成!")
+    print(f"🎉 混淆完成!")
     print(f"  输入: {args.input}")
     print(f"  输出: {out_path}")
     print(f"  原始大小: {len(source)} 字节")
